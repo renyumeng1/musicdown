@@ -35,11 +35,11 @@ from PySide6.QtWidgets import (
     QSpinBox,
 )
 
-from api.qqmusic import QQMusicAPI
 from downloader.music_downloader import MusicDownloader
 from utils.app_paths import get_gui_config_file_path, get_resource_path
 from utils.formatters import clean_html_tags
 from utils.logger import logger
+from utils.network import network
 from utils.quality import best_available_fallback_qualities, canonical_quality
 
 
@@ -590,18 +590,17 @@ class WorkerThread(QThread):
 
     def run(self):
         logger.info(f"Starting new thread for task: {self.task_type}")
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
         try:
-            loop.run_until_complete(self.run_task())
+            with asyncio.Runner() as runner:
+                try:
+                    runner.run(self.run_task())
+                finally:
+                    runner.run(network.close())
         except Exception as e:
             logger.error(f"Error in thread: {e}")
             import traceback
 
             traceback.print_exc()
-        finally:
-            # 不要关闭事件循环，仅清理它
-            loop.run_until_complete(loop.shutdown_asyncgens())
         logger.info(f"Thread completed for task: {self.task_type}")
 
 
@@ -610,8 +609,9 @@ class QQMusicDownloaderGUI(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.api = QQMusicAPI()
         self.downloader = MusicDownloader()
+        # 扫码登录、自动续期和退出登录都应立即作用于下载任务。
+        self.api = self.downloader.qq_music_api
 
         # 设置配置文件路径
         self.config_file = get_gui_config_file_path()

@@ -1,3 +1,4 @@
+from threading import local
 from typing import Optional, Dict, Any
 
 import httpx
@@ -11,7 +12,8 @@ class NetworkManager:
 
     def __init__(self):
         self.client = self._setup_client()
-        self.async_client = None
+        # 桌面版每个工作线程有独立的事件循环，连接池不能跨线程复用。
+        self._local = local()
 
     def _setup_client(self) -> httpx.Client:
         """配置同步客户端"""
@@ -20,19 +22,21 @@ class NetworkManager:
 
     async def _ensure_async_client(self):
         """确保异步客户端存在"""
-        if self.async_client is None:
-            self.async_client = httpx.AsyncClient(limits=httpx.Limits(max_connections=100,
-                                                                      max_keepalive_connections=20),
-                                                  verify=False,
-                                                  trust_env=False,
-                                                  timeout=10.0)
-        return self.async_client
+        if getattr(self._local, "client", None) is None:
+            self._local.client = httpx.AsyncClient(
+                limits=httpx.Limits(max_connections=100, max_keepalive_connections=20),
+                verify=False,
+                trust_env=False,
+                timeout=10.0,
+            )
+        return self._local.client
 
     async def close(self):
         """关闭异步客户端"""
-        if self.async_client:
-            await self.async_client.aclose()
-            self.async_client = None
+        client = getattr(self._local, "client", None)
+        if client is not None:
+            del self._local.client
+            await client.aclose()
 
     def get(self, url: str, **kwargs) -> Optional[httpx.Response]:
         """发送同步GET请求"""
